@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WriteWell Pro - 수리딩영어논술전문학원</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700;900&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Noto Sans KR', sans-serif; }
+        .writing-area { font-family: Georgia, serif; line-height: 1.8; }
+        .fade-in { animation: fadeIn 0.4s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .pulse-ring { animation: pulseRing 1.5s infinite; }
+        @keyframes pulseRing { 0%,100% { box-shadow: 0 0 0 0 rgba(99,102,241,0.4); } 50% { box-shadow: 0 0 0 12px rgba(99,102,241,0); } }
+        .timer-warning { animation: timerBlink 0.8s infinite; }
+        @keyframes timerBlink { 0%,100% { color: #ef4444; } 50% { color: #fca5a5; } }
+        .modal-bg { background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); }
+        .score-circle { background: conic-gradient(#f59e0b var(--pct), #e5e7eb 0); border-radius: 50%; }
+        @media print { .no-print { display: none !important; } }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #6366f1; border-radius: 3px; }
+        .trait-bar { transition: width 0.8s cubic-bezier(0.4,0,0.2,1); }
+    </style>
+</head>
+<body class="bg-slate-50">
+
+<!-- APP ROOT -->
+<div id="app"></div>
+
+<script>
+// ===================================================
+// STATE MANAGEMENT
+// ===================================================
+const state = {
+    view: 'home',       // home | test | prompt | write | result
+    apiKey: localStorage.getItem('wwp_api_key') || '',
+    level: null,
+    testType: null,
+    prompt: null,
+    essay: '',
+    timeLeft: 0,
+    timerInterval: null,
+    scores: null,
+    analyzing: false,
+    studentName: '',
+    inputMode: 'type',  // type | photo
+    uploadedImageB64: null,
+    ocrProcessing: false,
+    ocrError: '',
+    showApiModal: false,
+    apiKeyDraft: '',
+    apiError: '',
+};
+
+// ===================================================
+// DATA
+// ===================================================
+const LEVELS = [
+    { id: 'elem',   name: '초등 저학년', grades: 'G1-G3', icon: '🌱', hasPhoto: true,  color: 'from-emerald-500 to-teal-600' },
+    { id: 'upper',  name: '초등 고학년', grades: 'G4-G6', icon: '📚', hasPhoto: true,  color: 'from-sky-500 to-blue-600' },
+    { id: 'middle', name: '중학생',      grades: 'G7-G9', icon: '✏️', hasPhoto: false, color: 'from-violet-500 to-purple-600' },
+    { id: 'intl',   name: '국제학교',    grades: 'International', icon: '🌍', hasPhoto: false, color: 'from-amber-500 to-orange-600' },
+];
+
+const TESTS = {
+    elem:   [
+        { id: 'narrative',   name: 'Narrative',   time: 20, desc: '이야기 글쓰기' },
+        { id: 'descriptive', name: 'Descriptive', time: 15, desc: '묘사 글쓰기' },
+        { id: 'opinion',     name: 'Opinion',     time: 20, desc: '의견 글쓰기' },
+    ],
+    upper:  [
+        { id: 'map-narrative', name: 'MAP Narrative',   time: 30, desc: 'MAP 이야기' },
+        { id: 'map-info',      name: 'MAP Informative', time: 30, desc: 'MAP 정보' },
+        { id: 'map-opinion',   name: 'MAP Opinion',     time: 30, desc: 'MAP 주장' },
+    ],
+    middle: [
+        { id: 'ssat-creative', name: 'SSAT Creative',  time: 25, desc: 'SSAT 창의적' },
+        { id: 'ssat-essay',    name: 'SSAT Essay',     time: 25, desc: 'SSAT 에세이' },
+        { id: 'argument',      name: 'Argumentative',  time: 35, desc: '논증 에세이' },
+    ],
+    intl:   [
+        { id: 'isee',  name: 'ISEE Essay',     time: 30, desc: 'ISEE 에세이' },
+        { id: 'ib',    name: 'IB Analysis',    time: 40, desc: 'IB 분석' },
+        { id: 'toefl', name: 'TOEFL Writing',  time: 30, desc: 'TOEFL 글쓰기' },
+    ],
+};
+
+const PROMPTS = {
+    'narrative':      [
+        { id:1, en:'Write a story about a day when everything went wrong, but it turned out to be the best day ever.', ko:'모든 것이 잘못된 날이었지만, 결국 최고의 날이 된 이야기를 써보세요.' },
+        { id:2, en:'Tell a story about finding a mysterious object that changed your life.', ko:'삶을 바꾼 신비한 물건을 발견한 이야기를 써보세요.' },
+    ],
+    'descriptive':    [{ id:1, en:'Describe your favorite place using all five senses.', ko:'오감을 사용해 좋아하는 장소를 묘사하세요.' }],
+    'opinion':        [{ id:1, en:'Should students have homework on weekends? Share your opinion with reasons.', ko:'학생들이 주말에 숙제를 해야 할까요? 이유를 들어 의견을 써보세요.' }],
+    'map-narrative':  [{ id:1, en:'Write a story about discovering an unusual talent you never knew you had.', ko:'몰랐던 특이한 재능을 발견한 이야기를 써보세요.' }],
+    'map-info':       [{ id:1, en:'Explain how to be a good friend with specific examples and reasons.', ko:'좋은 친구가 되는 방법을 구체적 예시와 함께 설명하세요.' }],
+    'map-opinion':    [{ id:1, en:'Should schools start later in the morning? Support your opinion with evidence.', ko:'학교가 더 늦게 시작해야 할까요? 근거를 들어 주장하세요.' }],
+    'ssat-creative':  [{ id:1, en:'The door that had been locked for decades finally opened...', ko:'수십 년간 잠겨 있던 문이 마침내 열렸다...' }],
+    'ssat-essay':     [{ id:1, en:'Has social media had a positive or negative impact on society? Defend your position.', ko:'소셜 미디어가 사회에 긍정적/부정적 영향을 미쳤나요? 주장을 펼치세요.' }],
+    'argument':       [{ id:1, en:'Should standardized tests be eliminated from college admissions? Argue your position.', ko:'대학 입시에서 표준화된 시험이 없어져야 할까요?' }],
+    'isee':           [{ id:1, en:'Describe a difficult decision you made. What did you learn from the experience?', ko:'어려운 결정 경험과 그로부터 배운 점을 설명하세요.' }],
+    'ib':             [{ id:1, en:'Analyze how cultural context influences the interpretation of a text.', ko:'문화적 맥락이 텍스트 해석에 미치는 영향을 분석하세요.' }],
+    'toefl':          [{ id:1, en:'Do you prefer living in a big city or a small town? Use specific reasons and examples.', ko:'대도시와 작은 마을 중 어디를 선호하나요? 이유와 예시를 들어 쓰세요.' }],
+};
+
+const TRAIT_NAMES = {
+    ideas: '아이디어', organization: '구성', voice: '목소리',
+    wordChoice: '어휘선택', sentenceFluency: '문장유창성', conventions: '문법/규칙',
+};
+
+// ===================================================
+// HELPERS
+// ===================================================
+const fmt = s => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+const wordCount = t => t.trim().split(/\s+/).filter(Boolean).length;
+const today = () => new Date().toLocaleDateString('ko-KR', {year:'numeric',month:'long',day:'numeric'});
+const getLevelName = id => LEVELS.find(l=>l.id===id)?.name || '';
+const getTestName = (lv,id) => TESTS[lv]?.find(t=>t.id===id)?.name || '';
+
+function render() {
+    const app = document.getElementById('app');
+    switch(state.view) {
+        case 'home':   app.innerHTML = renderHome(); break;
+        case 'test':   app.innerHTML = renderTest(); break;
+        case 'prompt': app.innerHTML = renderPrompt(); break;
+        case 'write':  app.innerHTML = renderWrite(); break;
+        case 'result': app.innerHTML = renderResult(); break;
+    }
+    attachHandlers();
+}
+
+// ===================================================
+// VIEWS
+// ===================================================
+
+function renderHome() {
+    return `
+    <div class="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 relative overflow-hidden">
+        <!-- Decorative blobs -->
+        <div class="absolute top-20 left-10 w-72 h-72 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="absolute bottom-20 right-10 w-96 h-96 bg-purple-600/20 rounded-full blur-3xl pointer-events-none"></div>
+
+        <div class="relative z-10 max-w-5xl mx-auto px-6 py-10">
+            <!-- Top bar -->
+            <div class="flex justify-between items-center mb-16">
+                <div class="text-indigo-300 text-sm font-medium tracking-widest uppercase">수리딩영어논술전문학원</div>
+                <button id="btn-api" class="px-4 py-2 rounded-xl text-sm font-medium transition ${state.apiKey ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30 pulse-ring'}">
+                    ${state.apiKey ? '✓ AI 연결됨' : '🔑 API 키 설정'}
+                </button>
+            </div>
+
+            <!-- Hero -->
+            <div class="text-center mb-16">
+                <div class="inline-block mb-4">
+                    <span class="text-6xl">✍️</span>
+                </div>
+                <h1 class="text-6xl font-black text-white mb-3 tracking-tight" style="font-family:'Playfair Display',serif">WriteWell<span class="text-indigo-400"> Pro</span></h1>
+                <p class="text-indigo-300 text-lg">AI 기반 영어 글쓰기 연습 · 즉시 피드백</p>
+            </div>
+
+            <!-- Level Cards -->
+            <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-4 mb-12">
+                ${LEVELS.map(l => `
+                <button class="level-btn group relative bg-white/8 border border-white/10 rounded-2xl p-6 text-left hover:bg-white/15 hover:border-white/25 hover:scale-105 transition-all duration-200 backdrop-blur" data-level="${l.id}">
+                    <div class="text-4xl mb-3">${l.icon}</div>
+                    <h3 class="text-xl font-bold text-white mb-1">${l.name}</h3>
+                    <p class="text-indigo-300 text-sm">${l.grades}</p>
+                    ${l.hasPhoto ? `<span class="absolute top-3 right-3 bg-emerald-500/25 text-emerald-300 text-xs px-2 py-1 rounded-full border border-emerald-500/30">📷 손글씨</span>` : ''}
+                    <div class="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r ${l.color} rounded-b-2xl opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                </button>`).join('')}
+            </div>
+
+            <!-- Feature pills -->
+            <div class="flex flex-wrap justify-center gap-3">
+                ${['6-Trait 분석','MAP RIT 예측','SSAT 백분위','문법 교정','PDF 리포트','손글씨 인식'].map(f =>
+                    `<span class="bg-white/8 border border-white/15 text-indigo-200 text-sm px-4 py-2 rounded-full">${f}</span>`
+                ).join('')}
+            </div>
+        </div>
+
+        ${state.showApiModal ? renderApiModal() : ''}
+    </div>`;
+}
+
+function renderApiModal() {
+    return `
+    <div class="fixed inset-0 modal-bg flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-8 shadow-2xl fade-in">
+            <div class="text-center mb-6">
+                <div class="text-4xl mb-3">🔑</div>
+                <h3 class="text-2xl font-bold text-gray-800">Claude API 키 설정</h3>
+                <p class="text-gray-500 text-sm mt-2">Anthropic에서 발급받은 API 키를 입력하세요</p>
+            </div>
+            <input id="api-key-input" type="password" value="${state.apiKeyDraft}"
+                placeholder="sk-ant-api03-..."
+                class="w-full px-4 py-3 border-2 border-gray-200 rounded-xl mb-4 focus:outline-none focus:border-indigo-500 font-mono text-sm"
+            />
+            ${state.apiError ? `<p class="text-red-500 text-sm mb-4 bg-red-50 px-3 py-2 rounded-lg">⚠️ ${state.apiError}</p>` : ''}
+            <div class="bg-blue-50 rounded-xl p-4 mb-5 text-sm text-blue-700">
+                💡 API 키는 브라우저에만 저장되며 외부로 전송되지 않습니다.<br>
+                <a href="https://console.anthropic.com" target="_blank" class="text-blue-600 underline mt-1 inline-block">→ Anthropic Console에서 키 발급</a>
+            </div>
+            <div class="flex gap-3">
+                <button id="api-cancel" class="flex-1 py-3 border-2 border-gray-200 rounded-xl font-medium text-gray-600 hover:bg-gray-50">취소</button>
+                <button id="api-save" class="flex-1 py-3 bg-indigo-600 text-white rounded-xl font-bold hover:bg-indigo-700">저장</button>
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderTest() {
+    const lvl = LEVELS.find(l=>l.id===state.level);
+    return `
+    <div class="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50">
+        <div class="max-w-3xl mx-auto px-6 py-10">
+            <button id="back-home" class="flex items-center gap-2 text-indigo-600 font-medium mb-8 hover:gap-3 transition-all">← 홈으로</button>
+            <div class="text-center mb-10">
+                <div class="text-5xl mb-3">${lvl.icon}</div>
+                <h2 class="text-3xl font-black text-gray-800">${lvl.name}</h2>
+                <p class="text-gray-500">${lvl.grades} · 글쓰기 유형을 선택하세요</p>
+            </div>
+            <div class="grid md:grid-cols-3 gap-4">
+                ${(TESTS[state.level]||[]).map(t => `
+                <button class="test-btn group bg-white rounded-2xl p-6 shadow-md hover:shadow-xl transition-all hover:-translate-y-1 text-left border border-transparent hover:border-indigo-200" data-test="${t.id}">
+                    <h3 class="font-bold text-xl text-gray-800 mb-2">${t.name}</h3>
+                    <p class="text-gray-500 text-sm mb-4">${t.desc}</p>
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full font-medium">⏱ ${t.time}분</span>
+                        <span class="text-gray-300 group-hover:text-indigo-400 transition">→</span>
+                    </div>
+                </button>`).join('')}
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderPrompt() {
+    const ps = PROMPTS[state.testType] || [];
+    return `
+    <div class="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50">
+        <div class="max-w-2xl mx-auto px-6 py-10">
+            <button id="back-test" class="flex items-center gap-2 text-indigo-600 font-medium mb-8 hover:gap-3 transition-all">← 뒤로</button>
+            <div class="text-center mb-10">
+                <h2 class="text-3xl font-black text-gray-800 mb-2">주제 선택</h2>
+                <p class="text-gray-500">${getTestName(state.level, state.testType)} · 주제를 골라 글쓰기를 시작하세요</p>
+            </div>
+            <div class="space-y-4">
+                ${ps.map((p,i) => `
+                <button class="prompt-btn w-full bg-white rounded-2xl p-6 shadow-md hover:shadow-xl transition-all hover:-translate-y-0.5 text-left border border-transparent hover:border-indigo-300 group" data-idx="${i}">
+                    <div class="flex gap-4">
+                        <div class="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center text-white font-bold text-lg flex-shrink-0 group-hover:scale-110 transition-transform">${i+1}</div>
+                        <div>
+                            <p class="font-semibold text-gray-800 mb-1 leading-snug">${p.en}</p>
+                            <p class="text-gray-400 text-sm">${p.ko}</p>
+                        </div>
+                    </div>
+                </button>`).join('')}
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderWrite() {
+    const wc = wordCount(state.essay);
+    const isWarning = state.timeLeft <= 60 && state.timeLeft > 0;
+    const lvl = LEVELS.find(l=>l.id===state.level);
+    const hasPhoto = lvl?.hasPhoto;
+
+    return `
+    <div class="min-h-screen bg-gray-50 flex flex-col">
+        <!-- Sticky header -->
+        <div class="bg-white border-b sticky top-0 z-10 shadow-sm">
+            <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
+                <button id="exit-write" class="w-9 h-9 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition text-xl">✕</button>
+                <div class="text-center">
+                    <p class="text-xs text-indigo-500 font-medium">수리딩영어논술전문학원</p>
+                    <div class="text-2xl font-mono font-black ${isWarning ? 'timer-warning' : 'text-indigo-600'}">
+                        ⏱ ${fmt(state.timeLeft)}
+                    </div>
+                </div>
+                <div class="text-right">
+                    <p class="text-lg font-bold text-gray-700">${wc}</p>
+                    <p class="text-xs text-gray-400">단어</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="max-w-4xl mx-auto w-full px-4 py-6 flex-1">
+            <!-- Prompt box -->
+            <div class="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-2xl p-5 mb-5 text-white shadow-lg">
+                <p class="text-indigo-200 text-xs font-bold uppercase tracking-widest mb-2">📝 Writing Prompt</p>
+                <p class="font-semibold leading-snug mb-1">${state.prompt?.en}</p>
+                <p class="text-indigo-200 text-sm">${state.prompt?.ko}</p>
+            </div>
+
+            ${hasPhoto ? `
+            <!-- Tab toggle -->
+            <div class="flex gap-2 mb-4 bg-gray-200 p-1 rounded-xl">
+                <button id="tab-type" class="flex-1 py-2 rounded-lg text-sm font-medium transition ${state.inputMode==='type' ? 'bg-white shadow text-indigo-600' : 'text-gray-500 hover:text-gray-700'}">⌨️ 타이핑</button>
+                <button id="tab-photo" class="flex-1 py-2 rounded-lg text-sm font-medium transition ${state.inputMode==='photo' ? 'bg-white shadow text-green-600' : 'text-gray-500 hover:text-gray-700'}">📷 손글씨 사진</button>
+            </div>` : ''}
+
+            ${state.inputMode === 'photo' ? renderPhotoMode() : renderTypingMode()}
+
+            <!-- Submit -->
+            <div class="mt-6 text-center">
+                <button id="submit-essay"
+                    class="px-10 py-4 rounded-2xl font-bold text-lg transition-all ${wc >= 20 && !state.analyzing ? 'bg-gradient-to-r from-green-500 to-emerald-600 text-white shadow-lg hover:shadow-xl hover:scale-105' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}"
+                    ${wc < 20 || state.analyzing ? 'disabled' : ''}>
+                    ${state.analyzing ? '<span class="inline-block animate-spin mr-2">⏳</span> AI가 분석하는 중...' : '🏆 제출하고 점수 받기'}
+                </button>
+                ${wc < 20 ? `<p class="text-gray-400 text-sm mt-2">최소 20단어를 써주세요 (현재 ${wc}단어)</p>` : ''}
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderTypingMode() {
+    return `
+    <textarea id="essay-input"
+        class="writing-area w-full h-80 p-5 text-lg border-2 border-gray-200 rounded-2xl resize-none focus:outline-none focus:border-indigo-400 bg-white shadow-sm transition-colors"
+        placeholder="여기에 글을 쓰세요... / Start writing here..."
+    >${state.essay}</textarea>`;
+}
+
+function renderPhotoMode() {
+    return `
+    <div class="space-y-4">
+        <div id="photo-drop" class="border-2 border-dashed border-gray-300 rounded-2xl p-8 text-center cursor-pointer hover:border-indigo-400 hover:bg-indigo-50/50 transition-all">
+            ${state.uploadedImageB64
+                ? `<img src="${state.uploadedImageB64}" alt="uploaded" class="max-h-56 mx-auto rounded-xl shadow-md"/>`
+                : `<div>
+                    <div class="text-5xl mb-3">📷</div>
+                    <p class="text-gray-600 font-medium">클릭하여 손글씨 사진 업로드</p>
+                    <p class="text-gray-400 text-sm mt-1">JPG, PNG 지원</p>
+                   </div>`}
+        </div>
+        <input type="file" id="photo-input" accept="image/*" class="hidden"/>
+
+        ${state.ocrProcessing ? `
+        <div class="bg-blue-50 rounded-xl p-4 text-center text-blue-600">
+            <span class="inline-block animate-spin text-2xl mr-2">⏳</span> AI가 글씨를 인식하고 있어요...
+        </div>` : ''}
+
+        ${state.ocrError ? `
+        <div class="bg-red-50 rounded-xl p-4 text-red-600 text-center">
+            ❌ ${state.ocrError}
+            <button id="retry-photo" class="block mx-auto mt-2 text-sm underline">다시 시도하기</button>
+        </div>` : ''}
+
+        ${state.essay ? `
+        <div>
+            <p class="text-sm text-gray-500 mb-2 font-medium">📝 인식된 글 (수정 가능):</p>
+            <textarea id="essay-input"
+                class="writing-area w-full h-40 p-4 text-base border-2 border-gray-200 rounded-xl resize-none focus:outline-none focus:border-indigo-400"
+            >${state.essay}</textarea>
+        </div>` : ''}
+
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-700">
+            <p class="font-bold mb-2">💡 좋은 사진 팁</p>
+            <ul class="space-y-1">
+                <li>• 밝은 곳에서 찍어요</li>
+                <li>• 글씨 전체가 사진에 들어오게 해요</li>
+                <li>• 종이가 구겨지지 않게 해요</li>
+            </ul>
+        </div>
+    </div>`;
+}
+
+function renderResult() {
+    const s = state.scores;
+    if (!s) return `<div class="min-h-screen flex items-center justify-center"><p class="text-gray-500">결과를 불러오는 중...</p></div>`;
+
+    const traits = s.scores ? Object.entries(s.scores) : [];
+    const overallPct = (s.overallScore || 0);
+    const overallColor = overallPct >= 80 ? '#22c55e' : overallPct >= 60 ? '#3b82f6' : overallPct >= 40 ? '#f59e0b' : '#ef4444';
+
+    return `
+    <div class="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50 py-8 px-4">
+        <div class="max-w-3xl mx-auto">
+            <!-- Report card (for PDF) -->
+            <div id="pdf-report" class="bg-white rounded-3xl shadow-xl overflow-hidden mb-6">
+                <!-- Header -->
+                <div class="bg-gradient-to-r from-indigo-600 to-purple-700 p-8 text-white text-center">
+                    <p class="text-indigo-200 text-sm font-medium mb-2">수리딩영어논술전문학원</p>
+                    <h2 class="text-3xl font-black">🏆 Writing 분석 결과</h2>
+                </div>
+
+                <div class="p-8">
+                    <!-- Student info -->
+                    <div class="flex justify-between items-center pb-5 mb-5 border-b border-gray-100">
+                        <div class="flex items-center gap-3">
+                            <span class="text-gray-500 text-sm">학생</span>
+                            <input type="text" id="student-name" value="${state.studentName}" placeholder="이름 입력"
+                                class="border-b-2 border-gray-200 focus:border-indigo-500 px-2 py-1 text-lg font-bold focus:outline-none transition-colors"/>
+                        </div>
+                        <span class="text-gray-400 text-sm">${today()}</span>
+                    </div>
+
+                    <!-- Test info -->
+                    <div class="bg-slate-50 rounded-xl p-4 mb-6 text-sm text-gray-600 space-y-1">
+                        <p><strong>레벨:</strong> ${getLevelName(state.level)}</p>
+                        <p><strong>유형:</strong> ${getTestName(state.level, state.testType)}</p>
+                        <p><strong>주제:</strong> ${state.prompt?.en}</p>
+                    </div>
+
+                    <!-- Overall Score -->
+                    <div class="text-center mb-8">
+                        <div class="relative inline-flex items-center justify-center mb-4">
+                            <svg class="w-36 h-36 -rotate-90" viewBox="0 0 120 120">
+                                <circle cx="60" cy="60" r="50" fill="none" stroke="#e5e7eb" stroke-width="12"/>
+                                <circle cx="60" cy="60" r="50" fill="none" stroke="${overallColor}" stroke-width="12"
+                                    stroke-dasharray="${2*Math.PI*50}" stroke-dashoffset="${2*Math.PI*50*(1-overallPct/100)}"
+                                    stroke-linecap="round"/>
+                            </svg>
+                            <div class="absolute text-center">
+                                <p class="text-4xl font-black" style="color:${overallColor}">${s.overallScore}</p>
+                                <p class="text-xs text-gray-400">/ 100</p>
+                            </div>
+                        </div>
+                        <p class="text-xl font-bold text-gray-800">종합 점수</p>
+                    </div>
+
+                    <!-- Test Score Predictions -->
+                    <div class="grid grid-cols-2 gap-4 mb-8">
+                        <div class="bg-blue-50 rounded-2xl p-5 text-center border border-blue-100">
+                            <p class="text-blue-600 text-xs font-bold uppercase tracking-wider mb-2">MAP RIT 예측</p>
+                            <p class="text-4xl font-black text-blue-700">${s.estimatedMapRIT || 180}</p>
+                        </div>
+                        <div class="bg-purple-50 rounded-2xl p-5 text-center border border-purple-100">
+                            <p class="text-purple-600 text-xs font-bold uppercase tracking-wider mb-2">SSAT 백분위</p>
+                            <p class="text-4xl font-black text-purple-700">${s.estimatedSSATPercentile || 50}<span class="text-xl">%</span></p>
+                        </div>
+                    </div>
+
+                    <!-- 6-Trait Scores -->
+                    ${traits.length > 0 ? `
+                    <div class="mb-8">
+                        <h4 class="font-black text-gray-800 text-lg mb-4">📊 6-Trait 세부 점수</h4>
+                        <div class="grid md:grid-cols-2 gap-3">
+                            ${traits.map(([key, val]) => {
+                                const sc = val.score||0;
+                                const barColor = sc>=5?'#22c55e':sc>=4?'#3b82f6':sc>=3?'#f59e0b':'#ef4444';
+                                return `
+                                <div class="bg-slate-50 rounded-xl p-4 border border-slate-100">
+                                    <div class="flex justify-between items-center mb-2">
+                                        <span class="font-semibold text-gray-700 text-sm">${TRAIT_NAMES[key]||key}</span>
+                                        <span class="font-black text-base" style="color:${barColor}">${sc}/6</span>
+                                    </div>
+                                    <div class="h-2 bg-gray-200 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full trait-bar" style="width:${(sc/6*100)}%;background:${barColor}"></div>
+                                    </div>
+                                    ${val.feedback ? `<p class="text-xs text-gray-500 mt-2 leading-snug">${val.feedback}</p>` : ''}
+                                </div>`;
+                            }).join('')}
+                        </div>
+                    </div>` : ''}
+
+                    <!-- Grammar Errors -->
+                    ${s.grammarErrors?.length ? `
+                    <div class="mb-8">
+                        <h4 class="font-black text-gray-800 text-lg mb-4">🔴 문법 교정</h4>
+                        <div class="bg-red-50 rounded-2xl p-5 space-y-4 border border-red-100">
+                            ${s.grammarErrors.slice(0,6).map(e => `
+                            <div class="border-b border-red-100 pb-3 last:border-0 last:pb-0">
+                                <div class="flex flex-wrap gap-2 items-center text-sm mb-1">
+                                    <span class="line-through text-red-500 font-medium">${e.original}</span>
+                                    <span class="text-gray-400">→</span>
+                                    <span class="text-green-600 font-bold">${e.corrected}</span>
+                                </div>
+                                ${e.explanationKo ? `<p class="text-xs text-gray-500">💡 ${e.explanationKo}</p>` : ''}
+                            </div>`).join('')}
+                        </div>
+                    </div>` : ''}
+
+                    <!-- Strengths & Improvements -->
+                    <div class="grid md:grid-cols-2 gap-4 mb-8">
+                        ${s.strengths?.length ? `
+                        <div class="bg-emerald-50 rounded-2xl p-5 border border-emerald-100">
+                            <h4 class="font-black text-emerald-800 mb-3">✅ 강점</h4>
+                            ${s.strengths.map(st => `<p class="text-emerald-700 text-sm mb-2">• ${st.ko||st.en}</p>`).join('')}
+                        </div>` : ''}
+                        ${s.improvements?.length ? `
+                        <div class="bg-amber-50 rounded-2xl p-5 border border-amber-100">
+                            <h4 class="font-black text-amber-800 mb-3">💡 개선점</h4>
+                            ${s.improvements.map(im => `
+                            <div class="mb-3">
+                                <p class="text-amber-700 text-sm">• ${im.ko||im.en}</p>
+                                ${im.example ? `<p class="text-amber-600 text-xs ml-3 italic mt-1">예: ${im.example}</p>` : ''}
+                            </div>`).join('')}
+                        </div>` : ''}
+                    </div>
+
+                    <!-- Model Paragraph -->
+                    ${s.rewrittenParagraph ? `
+                    <div class="mb-8">
+                        <h4 class="font-black text-gray-800 text-lg mb-3">📝 모범 문단</h4>
+                        <div class="bg-indigo-50 rounded-2xl p-5 border-l-4 border-indigo-500">
+                            <p class="text-gray-700 text-sm italic leading-relaxed">${s.rewrittenParagraph}</p>
+                        </div>
+                    </div>` : ''}
+
+                    <!-- Encouragement -->
+                    ${s.encouragement ? `
+                    <div class="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-2xl p-5 text-center border border-indigo-100">
+                        <p class="text-indigo-800 font-bold text-lg">${s.encouragement.ko||s.encouragement.en}</p>
+                    </div>` : ''}
+
+                    <!-- Footer -->
+                    <div class="text-center text-gray-300 text-xs mt-8 pt-6 border-t border-gray-100">
+                        <p>수리딩영어논술전문학원 · WriteWell Pro</p>
+                        <p>www.suewriting.shop</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="grid grid-cols-2 gap-4 no-print">
+                <button id="download-pdf" class="py-4 bg-gradient-to-r from-emerald-500 to-green-600 text-white rounded-2xl font-bold shadow-lg hover:shadow-xl hover:scale-105 transition-all flex items-center justify-center gap-2">
+                    📄 PDF 저장
+                </button>
+                <button id="restart" class="py-4 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-2xl font-bold shadow-lg hover:shadow-xl hover:scale-105 transition-all flex items-center justify-center gap-2">
+                    🔄 다시 도전
+                </button>
+            </div>
+        </div>
+    </div>`;
+}
+
+// ===================================================
+// ANTHROPIC API CALLS (Browser-direct, no backend)
+// ===================================================
+
+async function callClaude(messages, systemPrompt, maxTokens=4096) {
+    if (!state.apiKey) throw new Error('API 키가 설정되지 않았습니다');
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': state.apiKey,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-calls': 'true',
+        },
+        body: JSON.stringify({
+            model: 'claude-sonnet-4-20250514',
+            max_tokens: maxTokens,
+            system: systemPrompt,
+            messages,
+        }),
+    });
+    if (!res.ok) {
+        const err = await res.json().catch(()=>({}));
+        throw new Error(err.error?.message || `API Error ${res.status}`);
+    }
+    const data = await res.json();
+    return data.content[0].text;
+}
+
+async function analyzeEssay() {
+    if (!state.apiKey) {
+        alert('API 키를 먼저 설정해주세요!');
+        state.showApiModal = true;
+        render();
+        return;
+    }
+
+    state.analyzing = true;
+    render();
+
+    const levelGuides = {
+        elem: `⚠️ CRITICAL: This is a Grade 1-3 student (age 6-9). Grade with age-appropriate expectations.
+5+ sentences on topic = EXCELLENT (5/6). Simple vocabulary correctly = EXCELLENT.
+Minor spelling/grammar mistakes are COMPLETELY NORMAL. Be very encouraging!
+Overall score 60-90 for good essays at this level.`,
+        upper: `Grade 4-6 student (age 9-12). Paragraph structure developing. Overall 65-85 for good essays.`,
+        middle: `Grade 7-9 student. Expect clear paragraphs, evidence, transitions. Overall 60-80 for good essays.`,
+        intl: `International school, high academic standards. Strong organization, sophisticated vocabulary expected.`,
+    };
+
+    const system = `You are an expert writing teacher. Analyze the student essay and return ONLY valid JSON, no markdown fences.
+Level context: ${levelGuides[state.level]||levelGuides.middle}
+ALL feedback in "feedback" fields MUST be in Korean (한국어).
+
+Return this exact JSON structure:
+{
+  "scores": {
+    "ideas":           {"score":1-6,"feedback":"한국어"},
+    "organization":    {"score":1-6,"feedback":"한국어"},
+    "voice":           {"score":1-6,"feedback":"한국어"},
+    "wordChoice":      {"score":1-6,"feedback":"한국어"},
+    "sentenceFluency": {"score":1-6,"feedback":"한국어"},
+    "conventions":     {"score":1-6,"feedback":"한국어"}
+  },
+  "overallScore":0-100,
+  "grammarErrors":[{"original":"...","corrected":"...","explanationKo":"한국어"}],
+  "strengths":[{"ko":"한국어","en":"english"}],
+  "improvements":[{"ko":"한국어","en":"english","example":"optional"}],
+  "rewrittenParagraph":"model paragraph",
+  "encouragement":{"ko":"한국어","en":"english"},
+  "estimatedMapRIT":150-250,
+  "estimatedSSATPercentile":1-99
+}`;
+
+    try {
+        const raw = await callClaude([
+            { role: 'user', content: `Analyze this ${state.testType} essay:\n\n${state.essay}` }
+        ], system, 4096);
+
+        let parsed;
+        try {
+            const clean = raw.replace(/^```json?\s*/,'').replace(/```\s*$/,'').trim();
+            parsed = JSON.parse(clean);
+        } catch(e) {
+            throw new Error('결과 파싱 오류. 다시 시도해주세요.');
+        }
+
+        state.scores = parsed;
+        state.analyzing = false;
+        state.view = 'result';
+        render();
+        window.scrollTo(0,0);
+    } catch(err) {
+        state.analyzing = false;
+        render();
+        alert('분석 오류: ' + err.message);
+    }
+}
+
+async function runOCR(base64Img) {
+    state.ocrProcessing = true;
+    state.ocrError = '';
+    render();
+
+    const system = `You are an expert at reading children's handwriting.
+Transcribe the handwriting EXACTLY as written (including spelling mistakes). Do NOT correct anything.
+Respond with ONLY the transcribed text. If unreadable, respond with exactly: UNREADABLE`;
+
+    const imgData = base64Img.includes('base64,') ? base64Img.split('base64,')[1] : base64Img;
+
+    try {
+        const raw = await callClaude([{
+            role: 'user',
+            content: [
+                { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imgData } },
+                { type: 'text', text: 'Transcribe this handwritten text exactly as written.' }
+            ]
+        }], system, 2000);
+
+        if (raw.trim() === 'UNREADABLE') {
+            state.ocrError = '글씨를 인식할 수 없습니다. 더 선명한 사진을 올려주세요.';
+        } else {
+            state.essay = raw.trim();
+            state.ocrError = '';
+        }
+    } catch(err) {
+        state.ocrError = 'OCR 오류: ' + err.message;
+    }
+
+    state.ocrProcessing = false;
+    render();
+}
+
+// ===================================================
+// EVENT HANDLERS
+// ===================================================
+
+function attachHandlers() {
+    // HOME
+    const btnApi = document.getElementById('btn-api');
+    if (btnApi) btnApi.onclick = () => { state.showApiModal = true; state.apiKeyDraft = state.apiKey; state.apiError = ''; render(); };
+
+    document.querySelectorAll('.level-btn').forEach(b => b.onclick = () => {
+        state.level = b.dataset.level;
+        state.view = 'test';
+        render();
+    });
+
+    // API MODAL
+    const apiInput = document.getElementById('api-key-input');
+    if (apiInput) apiInput.oninput = e => state.apiKeyDraft = e.target.value;
+
+    const apiCancel = document.getElementById('api-cancel');
+    if (apiCancel) apiCancel.onclick = () => { state.showApiModal = false; render(); };
+
+    const apiSave = document.getElementById('api-save');
+    if (apiSave) apiSave.onclick = () => {
+        const k = state.apiKeyDraft.trim();
+        if (!k.startsWith('sk-ant-')) { state.apiError = 'API 키 형식이 올바르지 않습니다 (sk-ant- 로 시작해야 함)'; render(); return; }
+        state.apiKey = k;
+        localStorage.setItem('wwp_api_key', k);
+        state.showApiModal = false;
+        state.apiError = '';
+        render();
+    };
+
+    // TEST
+    const backHome = document.getElementById('back-home');
+    if (backHome) backHome.onclick = () => { state.view = 'home'; render(); };
+
+    document.querySelectorAll('.test-btn').forEach(b => b.onclick = () => {
+        state.testType = b.dataset.test;
+        state.view = 'prompt';
+        render();
+    });
+
+    // PROMPT
+    const backTest = document.getElementById('back-test');
+    if (backTest) backTest.onclick = () => { state.view = 'test'; render(); };
+
+    document.querySelectorAll('.prompt-btn').forEach(b => b.onclick = () => {
+        const idx = parseInt(b.dataset.idx);
+        const ps = PROMPTS[state.testType] || [];
+        state.prompt = ps[idx];
+        const t = TESTS[state.level]?.find(x=>x.id===state.testType);
+        state.timeLeft = (t?.time||20)*60;
+        state.essay = '';
+        state.scores = null;
+        state.inputMode = LEVELS.find(l=>l.id===state.level)?.hasPhoto ? 'type' : 'type';
+        state.uploadedImageB64 = null;
+        state.ocrError = '';
+        state.view = 'write';
+        render();
+        startTimer();
+    });
+
+    // WRITE
+    const exitWrite = document.getElementById('exit-write');
+    if (exitWrite) exitWrite.onclick = () => { if (confirm('글쓰기를 그만하시겠습니까?')) { stopTimer(); resetToHome(); } };
+
+    const tabType = document.getElementById('tab-type');
+    if (tabType) tabType.onclick = () => { state.inputMode = 'type'; render(); };
+
+    const tabPhoto = document.getElementById('tab-photo');
+    if (tabPhoto) tabPhoto.onclick = () => { state.inputMode = 'photo'; render(); };
+
+    const essayInput = document.getElementById('essay-input');
+    if (essayInput) essayInput.oninput = e => { state.essay = e.target.value; updateWordCount(); };
+
+    const photoDrop = document.getElementById('photo-drop');
+    if (photoDrop) photoDrop.onclick = () => document.getElementById('photo-input')?.click();
+
+    const photoInput = document.getElementById('photo-input');
+    if (photoInput) photoInput.onchange = async e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async ev => {
+            state.uploadedImageB64 = ev.target.result;
+            await runOCR(ev.target.result);
+        };
+        reader.readAsDataURL(file);
+    };
+
+    const retryPhoto = document.getElementById('retry-photo');
+    if (retryPhoto) retryPhoto.onclick = () => document.getElementById('photo-input')?.click();
+
+    const submitBtn = document.getElementById('submit-essay');
+    if (submitBtn) submitBtn.onclick = () => { stopTimer(); analyzeEssay(); };
+
+    // RESULT
+    const studentNameInput = document.getElementById('student-name');
+    if (studentNameInput) studentNameInput.oninput = e => state.studentName = e.target.value;
+
+    const downloadPdf = document.getElementById('download-pdf');
+    if (downloadPdf) downloadPdf.onclick = downloadPDF;
+
+    const restartBtn = document.getElementById('restart');
+    if (restartBtn) restartBtn.onclick = resetToHome;
+}
+
+function updateWordCount() {
+    // Lightweight update without full re-render
+    const wc = wordCount(state.essay);
+    const counter = document.querySelector('.text-lg.font-bold.text-gray-700');
+    if (counter) counter.textContent = wc;
+    const sub = document.getElementById('submit-essay');
+    if (sub) {
+        if (wc >= 20 && !state.analyzing) {
+            sub.disabled = false;
+            sub.className = 'px-10 py-4 rounded-2xl font-bold text-lg transition-all bg-gradient-to-r from-green-500 to-emerald-600 text-white shadow-lg hover:shadow-xl hover:scale-105';
+        } else {
+            sub.disabled = true;
+            sub.className = 'px-10 py-4 rounded-2xl font-bold text-lg transition-all bg-gray-200 text-gray-400 cursor-not-allowed';
+        }
+    }
+}
+
+// ===================================================
+// TIMER
+// ===================================================
+function startTimer() {
+    stopTimer();
+    state.timerInterval = setInterval(() => {
+        if (state.timeLeft <= 0) { stopTimer(); return; }
+        state.timeLeft--;
+        const el = document.querySelector('.text-2xl.font-mono.font-black');
+        if (el) {
+            el.textContent = `⏱ ${fmt(state.timeLeft)}`;
+            if (state.timeLeft <= 60) {
+                el.classList.add('timer-warning');
+                el.classList.remove('text-indigo-600');
+            }
+        }
+    }, 1000);
+}
+
+function stopTimer() {
+    if (state.timerInterval) { clearInterval(state.timerInterval); state.timerInterval = null; }
+}
+
+// ===================================================
+// PDF
+// ===================================================
+function downloadPDF() {
+    const el = document.getElementById('pdf-report');
+    if (!el) return;
+    const name = state.studentName || '학생';
+    const date = new Date().toISOString().slice(0,10);
+    html2pdf().set({
+        margin: 10,
+        filename: `WriteWell_${name}_${date}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+    }).from(el).save();
+}
+
+// ===================================================
+// RESET
+// ===================================================
+function resetToHome() {
+    stopTimer();
+    state.view = 'home';
+    state.level = null;
+    state.testType = null;
+    state.prompt = null;
+    state.essay = '';
+    state.timeLeft = 0;
+    state.scores = null;
+    state.analyzing = false;
+    state.inputMode = 'type';
+    state.uploadedImageB64 = null;
+    state.ocrError = '';
+    state.showApiModal = false;
+    render();
+}
+
+// ===================================================
+// BOOT
+// ===================================================
+render();
+</script>
+</body>
+</html>
